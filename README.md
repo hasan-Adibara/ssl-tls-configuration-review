@@ -55,9 +55,9 @@ What the table says: remediation priority is a function of who can reach the end
 
 ```bash
 for h in web01.corp.local vpn.corp.local sbc.corp.local; do
-  echo | openssl s_client -connect $h:443 -servername $h 2>/dev/null \
-   | openssl x509 -noout -subject -issuer -dates -ext subjectAltName
-done   # issuer, validity window, and SAN leakage in three lines per host
+ echo | openssl s_client -connect $h:443 -servername $h 2>/dev/null \
+ | openssl x509 -noout -subject -issuer -dates -ext subjectAltName
+done # issuer, validity window, and SAN leakage in three lines per host
 ```
 
 ## Opsec and cost accounting
@@ -75,6 +75,63 @@ Prescriptive outputs beat advisory outputs here. Recommend a specific protocol f
 ## What the defender still sees
 
 Even where TLS does its job, the protocol leaves telemetry: handshake metadata (JA3 and JA4 fingerprints of clients, which flag hostile tooling that impersonates browsers badly), certificate transparency logs (every certificate issued for your names, including ones you did not request -- CT monitoring is the early-warning system for the internal CA being abused), and OCSP/CRL request volumes (a revocation-check spike against your responders from unexpected sources is reconnaissance or compromise of clients). Concrete identifiers: alert on CT log entries for your domains from unregistered issuers; alert on TLS handshakes offering SSLv3/TLS 1.0 on segments declared modern; track session ticket key rotation age and certificate expiry dates as monitored metrics with ownerless-certificates-as-incidents policy. The pattern that recurs: on three estates, CT monitoring found certificates for hostnames nobody owned up to -- one was a forgotten wildcard issued to a contractor's automation, still valid. The internal CA never appears in a cipher scan, and it is the single most powerful TLS component in the building.
+
+## The dialectic: TLS as deployed, defended at full strength, then challenged
+
+State the defense better than any hardening guide. Modern TLS deployment is a solved engineering problem when done whole: TLS 1.3 (or 1.2 with an AEAD-only suite list), ECDHE everywhere so forward secrecy is structural, ECDSA certificates with automated rotation, OCSP stapling, HSTS with preload, CT monitoring over your own names. Against that configuration, passive interception is dead, downgrade is dead, and key-theft windows shrink to the rotation interval.
+
+The bypass evolution, in the order it ran: protocol attacks (POODLE, DROWN, ROBOT, Logjam) answered by floor hardening and cipher policy; implementation attacks (Heartbleed, unrotated ticket keys, shared wildcards) answered unevenly by lifecycle work; and now the identity layer -- mis-issued certificates from internal CAs, CT-visible names nobody owns, mTLS validation disabled on management planes, client fingerprinting turning the handshake into a tracker. Where does the defense genuinely hold? At the cryptographic core: no attacker I have seen breaks the math of a correctly configured handshake. Where it fails: at every seam where a human or an appliance touches the identity the math protects -- the CA, the key custody, the validation toggle someone turned off in 2017.
+
+## End-to-end trace: one handshake, from TCP SYN to application byte
+
+Follow one artifact: a browser connecting to web01.corp.local over TLS 1.3.
+
+1. DNS and TCP, "name -> socket": the connection opens to 443; this hop is where SNI-aware scanning can already differ from what the client will see.
+2. ClientHello, "socket -> proposal": the client sends supported versions, key shares (x25519), cipher suites, ALPN, and SNI web01.corp.local -- omit SNI and the default vhost answers, the classic scan trap.
+3. ServerHello and key agreement, "proposal -> shared secret": both sides derive handshake secrets via ECDHE -- no RSA-encrypted premaster secret anywhere, so a stolen server key decrypts nothing past authentication.
+4. Encrypted extensions and certificate, "secret -> identity proof": the certificate chain arrives inside the encrypted flight with stapled OCSP; the client validates chain, name match against SNI, validity, revocation.
+5. Finished, "identity proof -> authenticated channel": Finished messages bind the handshake transcript; the channel is authenticated and the application byte leaves.
+6. Session resumption, "channel -> next channel": a ticket or PSK skips the round trip next time -- the unrotated ticket key is the forward-secrecy asterisk.
+
+## The same weakness, three tiers of attacker
+
+A script kiddie runs testssl.sh against the external range and reports every B-grade,.
+
+An organized intrusion set does not attack handshakes: they harvest keys and tickets. A compromised appliance's ticket keys decrypt captured traffic retroactively, a wildcard key lifted from one web server impersonates the zone, an internal CA with open enrollment issues a cert for the mail host -- no protocol weakness required.
+
+The advanced actor targets issuance itself: compromise the enrollment pipeline (an ACME account, ) and every subsequent certificate is attacker-approved, confirmed legitimate by every TLS control; no handshake anomaly exists to detect. Tier one generates scanner noise, tier two generates inventory drift, tier three generates nothing outside the PKI -- which is why I rank internal-CA questions above every cipher question.
+
+## A detection rule for the identity layer
+
+The CT-monitoring rule that catches mis-issuance early, in Sigma against CT feed ingestion:
+
+```yaml
+title: Certificate Issued for Corporate Name from Unregistered Issuer
+id: 8d3f2a91-6c47-4e20-b5a8-1f9d47c3e2b0
+status: stable
+logsource:
+ category: certificate_transparency
+detection:
+ selection_domain:
+ name|endswith: '.corp.example'
+ filter_known_issuers:
+ issuer_o:
+ - 'Example Corp PKI'
+ - 'DigiCert Inc'
+ - "Let's Encrypt"
+ condition: selection_domain and not filter_known_issuers
+falsepositives:
+ - new legitimate issuer during PKI migration
+tags:
+ - attack.t1587
+ - attack.t1552
+```
+
+The false-positive budget: the only recurring noise is PKI migrations and a security product issuing certificates for your domain; . Everything else that fires is a certificate for your name that you did not cause, precisely the event class that preceded every identity-layer incident I have worked. The budget holds because CT volume for a corporate namespace is small; at CDN scale the variant must alert on issuer changes per name instead.
+
+## What I would hunt next
+
+Three adjacent surfaces. First, the non-HTTP TLS estates: SBCs, Diameter/TLS interconnects, database replication, MQTT brokers -- all speak TLS with none of the web ecosystem's tooling,. Second, client-side trust stores: pinned roots and injected enterprise CAs on endpoint fleets decide which mis-issuance succeeds, and nobody inventories them. Third, post-quantum rollout drift: hybrid X25519+ML-KEM deployments are arriving asymmetrically across load-balancer fleets, and a mixed estate silently routes some flows through weaker agreement paths;.
 
 **The line I will sign: TLS review is not about ciphers -- it is about who can impersonate whom, and every weak configuration is a name the estate lets someone steal.**
 
