@@ -160,3 +160,14 @@ Expected output: one `[audit]` line per endpoint with protocol, grade, and flags
 
 
 **Hasan Adibara** -- Pentest Team Lead (MTN Irancell), Red Team Operations, Web & Network Penetration Testing. PTES / OWASP / MITRE ATT&CK.
+
+## The senior layer
+
+### Where it breaks at scale
+Scanner grade A/B is compliance; the senior surface is *protocol posture under adversarial positions* — the cipher selection that matters when the attacker is on the same link, the renegotiation and session-ticket behaviors that survive in unusual client configurations, and the trust-store decisions (which intermediate CAs, which pinning, what happens when the pinned chain fails). At scale you are reviewing TLS as an identity system, not a checkbox.
+
+### The advanced variant
+Three lines past configuration: *mTLS deployments* tested for what they actually authenticate (the client-cert that authenticates the device but authorizes the user, the bypass path when one vhost forgets `ssl_verify_client`), *certificate-lifecycle risk* (the ACME automation whose account compromise is a domain-validation bypass, the wildcard key stored where three teams can read it), and *the downgrade surface* — testing whether the estate's own legacy exceptions (that one API that needs TLS 1.0) are reachable from positions an attacker holds. The advanced artifact is a per-listener decision record: what each listener trusts, and what that trust costs.
+
+### The hand-off
+The listener inventory feeds `load-balancer-security-review` and `proxy-waf-assessment-notes`; the management-plane posture pairs with `vpn-assessment-methodology`; the cipher-era crypto literacy connects to `kerberos-attack-cheatsheet`'s etype analysis.
