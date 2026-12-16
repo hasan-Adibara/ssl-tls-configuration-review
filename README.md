@@ -27,7 +27,7 @@ Protocol and cipher analysis needs a reference, and the reference must be the cl
 
 Cipher review without certificate review is half an assessment. The certificate findings that matter operationally: wildcard certificates shared across security zones (compromise of any host holding the private key compromises every identity the wildcard can impersonate -- the span, again), private keys sitting on appliances with no lifecycle owner, expired or broken revocation infrastructure (the OCSP responder returning errors nobody monitors, the CRL endpoint on a decommissioned host), and long-lived certificates that outlast the staff who know they exist. Internal PKI deserves its own section, and the question that opens it is uncomfortable: who can ask your issuing CA for a certificate, and what stops them? Are intermediate CAs offline, are ADCS certificate templates constrained against the ESC1-ESC8 abuse classes, does the issuing CA validate the requester at all. A TLS configuration can be modern in every cipher respect and still be anchored to a private CA that will issue a certificate for any name to anyone who asks.
 
-## The operator decision path
+## Where decisions happen
 
 TLS reviews fork early, and the forks decide whether the deliverable is a checklist or an argument. Fork one: scan the register or scan the wire? The tempting option is the register -- it is a spreadsheet, it is orderly, and it is the wrong turn nine times out of ten, because the unregistered hosts are where the unmanaged protocol survivors live. The right move is deriving the target list from routing and segmentation data. Fork two: how is a legacy-protocol finding rated? Tempting option: by protocol weakness, uniformly, because the scanner says so. Wrong turn -- the same SSLv3 listener is a critical on the payment interconnect and an advisory on the PDU management card, and flattening them into one severity tells the client to spend a week on the wrong host. The span lens fixes this: rate by what interception of that flow buys the attacker. Fork three, the one operators fumble under time pressure: retest after remediation or trust the change tickets? Tempting option: trust the tickets, close the engagement. Wrong turn -- the retest is cheap and reliably finds the forgotten listener, the second VIP, the appliance whose config was staged but never committed.
 
@@ -60,7 +60,7 @@ for h in web01.corp.local vpn.corp.local sbc.corp.local; do
 done # issuer, validity window, and SAN leakage in three lines per host
 ```
 
-## Opsec and cost accounting
+## Cost accounting
 
 TLS scanning has a reputation for being free that it only partly deserves, and honest accounting prevents the two classic engagement incidents. The passive-ish layer -- certificate pulls, protocol version probes, single handshakes -- costs one connection per check and is invisible anywhere. The active layer is where cost lives: cipher enumeration negotiates dozens of handshakes per host in seconds, and on the fragile long tail (old management cards, embedded appliance web servers) that burst has crashed hosts on me. A testssl run against a modern nginx is 30 seconds of negligible load; the same run against an unpatched appliance web interface is the single most likely way to take a management plane offline in this entire discipline. My rules: fingerprint the server first, throttle the fragile-looking ones, and leave the truly ancient cards for the client to probe in a change window. The loudest step is the wide nmap cipher sweep -- hundreds of thousands of half-open handshakes read as a scan event -- so it gets an agreed window and a whitelisted source IP. The quietest step, and the one with the longest artifact life, is certificate transparency: every certificate I cause to be issued is a permanent public record of the test, and I avoid causing issuance at all.
 
@@ -76,13 +76,13 @@ Prescriptive outputs beat advisory outputs here. Recommend a specific protocol f
 
 Even where TLS does its job, the protocol leaves telemetry: handshake metadata (JA3 and JA4 fingerprints of clients, which flag hostile tooling that impersonates browsers badly), certificate transparency logs (every certificate issued for your names, including ones you did not request -- CT monitoring is the early-warning system for the internal CA being abused), and OCSP/CRL request volumes (a revocation-check spike against your responders from unexpected sources is reconnaissance or compromise of clients). Concrete identifiers: alert on CT log entries for your domains from unregistered issuers; alert on TLS handshakes offering SSLv3/TLS 1.0 on segments declared modern; track session ticket key rotation age and certificate expiry dates as monitored metrics with ownerless-certificates-as-incidents policy. The pattern that recurs: on three estates, CT monitoring found certificates for hostnames nobody owned up to -- one was a forgotten wildcard issued to a contractor's automation, still valid.
 
-## The dialectic: TLS as deployed, defended at full strength, then challenged
+## The honest counterargument: TLS as deployed, defended at full strength, then challenged
 
 State the defense better than any hardening guide. Modern TLS deployment is a solved engineering problem when done whole: TLS 1.3 (or 1.2 with an AEAD-only suite list), ECDHE everywhere so forward secrecy is structural, ECDSA certificates with automated rotation, OCSP stapling, HSTS with preload, CT monitoring over your own names. Against that configuration, passive interception is dead, downgrade is dead, and key-theft windows shrink to the rotation interval.
 
 The bypass evolution, in the order it ran: protocol attacks (POODLE, DROWN, ROBOT, Logjam) answered by floor hardening and cipher policy; implementation attacks (Heartbleed, unrotated ticket keys, shared wildcards) answered unevenly by lifecycle work; and now the identity layer -- mis-issued certificates from internal CAs, CT-visible names nobody owns, mTLS validation disabled on management planes, client fingerprinting turning the handshake into a tracker. Where does the defense genuinely hold? At the cryptographic core: no attacker I have seen breaks the math of a correctly configured handshake. Where it fails: at every seam where a human or an appliance touches the identity the math protects -- the CA, the key custody, the validation toggle someone turned off in 2017.
 
-## End-to-end trace: one handshake, from TCP SYN to application byte
+## A full walk-through: one handshake, from TCP SYN to application byte
 
 Follow one artifact: a browser connecting to web01.corp.local over TLS 1.3.
 
